@@ -4,3 +4,4 @@ pillow
 waitress
 python-dotenv
 tzdata
+PySide6
