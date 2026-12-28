@@ -68,9 +68,12 @@ def preguntar(pedido):
     raise RuntimeError("Ningún modelo de IA respondió")
 
 def ilustrar(nid, titulo):
-    partes = gemini(E["MODELO_IMAGEN_GEMINI"], "Ilustración estilo grabado, no fotográfica, en verdes y crema, sin texto, "
-        "sin logos y sin personas reales, sobre: " + titulo)
-    dato = next(x["inlineData"]["data"] for x in partes if "inlineData" in x)
+    if not (E.get("OPENROUTER_API_KEY") and E.get("MODELO_IMAGEN_OPENROUTER")):
+        raise RuntimeError("Faltan OPENROUTER_API_KEY o MODELO_IMAGEN_OPENROUTER en .env")
+    r = pedir("https://openrouter.ai/api/v1/chat/completions", {"Authorization": f"Bearer {E['OPENROUTER_API_KEY']}"},
+        {"model": E["MODELO_IMAGEN_OPENROUTER"], "modalities": ["image"], "messages": [{"role": "user", "content":
+         "Ilustración vertical estilo grabado, no fotográfica, en verdes y crema, sin texto, sin logos y sin personas reales, sobre: " + titulo}]})
+    dato = r["choices"][0]["message"]["images"][0]["image_url"]["url"].split(",", 1)[1]
     nombre = foto_propia(nid, io.BytesIO(base64.b64decode(dato)))
     im = Image.open(os.path.join(IMGS, nombre)); d = ImageDraw.Draw(im)
     d.rectangle((0, 1290, 1080, 1350), fill="#1F2A1C")
