@@ -1,0 +1,6 @@
+flask
+requests
+pillow
+waitress
+python-dotenv
+tzdata
