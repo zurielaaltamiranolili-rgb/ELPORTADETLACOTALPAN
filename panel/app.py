@@ -71,12 +71,13 @@ def preguntar(pedido):
     raise RuntimeError("Ningún modelo de IA respondió")
 
 def ilustrar(nid, titulo):
-    if not (E.get("OPENROUTER_API_KEY") and E.get("MODELO_IMAGEN_OPENROUTER")):
-        raise RuntimeError("Faltan OPENROUTER_API_KEY o MODELO_IMAGEN_OPENROUTER en .env")
-    r = pedir("https://openrouter.ai/api/v1/chat/completions", {"Authorization": f"Bearer {E['OPENROUTER_API_KEY']}"},
-        {"model": E["MODELO_IMAGEN_OPENROUTER"], "modalities": ["image"], "messages": [{"role": "user", "content":
-         "Ilustración vertical estilo grabado, no fotográfica, en verdes y crema, sin texto, sin logos y sin personas reales, sobre: " + titulo}]})
-    dato = r["choices"][0]["message"]["images"][0]["image_url"]["url"].split(",", 1)[1]
+    if not (E.get("CF_CUENTA") and E.get("CF_TOKEN")):
+        raise RuntimeError("Faltan CF_CUENTA o CF_TOKEN en .env")
+    r = pedir(f"https://api.cloudflare.com/client/v4/accounts/{E['CF_CUENTA'].strip()}/ai/run/@cf/black-forest-labs/flux-1-schnell",
+        {"Authorization": f"Bearer {E['CF_TOKEN'].strip()}"}, {"steps": 4, "prompt":
+         "Vintage engraving illustration, not a photo, dark green and cream colors, centered composition, no text, no letters, "
+         "no logos, no real people. Subject (in Spanish): " + titulo})
+    dato = r["result"]["image"]
     nombre = foto_propia(nid, io.BytesIO(base64.b64decode(dato)))
     im = Image.open(os.path.join(IMGS, nombre)); d = ImageDraw.Draw(im)
     d.rectangle((0, 1290, 1080, 1350), fill="#1F2A1C")
@@ -260,7 +261,7 @@ HTML = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=
 h1{font:700 24px Georgia}article{border-top:2px solid #47563A;padding:16px 0}img{width:100%}
 input,textarea{width:100%;box-sizing:border-box;padding:10px;margin:4px 0;font:inherit}
 button{background:#47563A;color:#F3E9D6;border:0;border-radius:8px;padding:12px 16px;margin:4px 4px 0 0;font:inherit}</style>
-<h1>El Portal de Tlacotalpan</h1><small>Versión 11</small><p>{{aviso}}</p>
+<h1>El Portal de Tlacotalpan</h1><small>Versión 12</small><p>{{aviso}}</p>
 {% if not session.ok %}<form method=post action=/entrar><input type=password name=clave placeholder="Tu clave" required><button>Entrar</button></form>
 {% else %}<form method=post action=/buscar><input type=hidden name=t value="{{session.t}}"><button>Buscar noticias ahora</button></form>
 <p>{% for e,t in cifras %}{{e}}: {{t}}. {% endfor %}</p>
@@ -436,7 +437,7 @@ def reloj():
 
 if __name__ == "__main__":
     from waitress import serve
-    print("El Portal, versión 11")
+    print("El Portal, versión 12")
     threading.Thread(target=escuchar, daemon=True).start()
     threading.Thread(target=horario, daemon=True).start()
     threading.Thread(target=reloj, daemon=True).start()
