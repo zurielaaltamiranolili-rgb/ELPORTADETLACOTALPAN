@@ -59,13 +59,15 @@ def preguntar(pedido):
       ("ANTHROPIC_API_KEY", lambda k: "".join(b.get("text", "") for b in pedir("https://api.anthropic.com/v1/messages",
           {"x-api-key": k, "anthropic-version": "2023-06-01"},
           {"model": E.get("MODELO", "claude-haiku-5-5"), "max_tokens": 1000, "messages": m})["content"])),
-      ("GEMINI_API_KEY", lambda k: "".join(x.get("text", "") for x in gemini(E["MODELO_GEMINI"], pedido))),
+      ("GEMINI_API_KEY", lambda k: "".join(x.get("text", "") for x in gemini(E.get("MODELO_GEMINI") or "gemini-3.1-flash-lite", pedido))),
       ("OPENROUTER_API_KEY", lambda k: pedir("https://openrouter.ai/api/v1/chat/completions",
-          {"Authorization": f"Bearer {k}"}, {"model": E["MODELO_OPENROUTER"], "messages": m})["choices"][0]["message"]["content"])]
+          {"Authorization": f"Bearer {k}"}, {"model": E.get("MODELO_OPENROUTER") or "openrouter/free", "messages": m})["choices"][0]["message"]["content"])]
     for llave, llamar in opciones:
         if E.get(llave):
             try: return llamar(E[llave])
-            except Exception as e: print("IA:", llave, type(e).__name__)
+            except requests.HTTPError as e:
+                print("IA:", llave, "error", e.response.status_code, e.response.text[:300].replace(E[llave], "***"))
+            except Exception as e: print("IA:", llave, type(e).__name__, str(e)[:200])
     raise RuntimeError("Ningún modelo de IA respondió")
 
 def ilustrar(nid, titulo):
@@ -258,7 +260,7 @@ HTML = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=
 h1{font:700 24px Georgia}article{border-top:2px solid #47563A;padding:16px 0}img{width:100%}
 input,textarea{width:100%;box-sizing:border-box;padding:10px;margin:4px 0;font:inherit}
 button{background:#47563A;color:#F3E9D6;border:0;border-radius:8px;padding:12px 16px;margin:4px 4px 0 0;font:inherit}</style>
-<h1>El Portal de Tlacotalpan</h1><p>{{aviso}}</p>
+<h1>El Portal de Tlacotalpan</h1><small>Versión 11</small><p>{{aviso}}</p>
 {% if not session.ok %}<form method=post action=/entrar><input type=password name=clave placeholder="Tu clave" required><button>Entrar</button></form>
 {% else %}<form method=post action=/buscar><input type=hidden name=t value="{{session.t}}"><button>Buscar noticias ahora</button></form>
 <p>{% for e,t in cifras %}{{e}}: {{t}}. {% endfor %}</p>
@@ -434,6 +436,7 @@ def reloj():
 
 if __name__ == "__main__":
     from waitress import serve
+    print("El Portal, versión 11")
     threading.Thread(target=escuchar, daemon=True).start()
     threading.Thread(target=horario, daemon=True).start()
     threading.Thread(target=reloj, daemon=True).start()
