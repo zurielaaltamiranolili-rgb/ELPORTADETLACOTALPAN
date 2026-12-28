@@ -74,6 +74,8 @@ def noticias_de(q):
                 "https://news.google.com/rss/search?hl=es-419&gl=MX&ceid=MX:es-419&q=" + t + "%20when:3d"):
         try:
             lista = parsear(get(url, 2000000))
+            if "Tlacotalpan" in q:  # hay localidades con nombres comunes: exige la mención
+                lista = [n for n in lista if "tlacotalpan" in (n["titulo"] + " " + n["resumen"]).lower()]
             if lista: return lista
         except Exception as e:
             print("Sin lectura de", urllib.parse.urlparse(url).netloc, "para", q, "-", type(e).__name__)
