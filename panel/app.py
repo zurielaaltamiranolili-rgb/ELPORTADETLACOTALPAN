@@ -70,20 +70,19 @@ def preguntar(pedido):
             except Exception as e: print("IA:", llave, type(e).__name__, str(e)[:200])
     raise RuntimeError("Ningún modelo de IA respondió")
 
-def ilustrar(nid, titulo):
+def ilustrar(nid, titulo, texto=""):
+    """La IA solo dibuja la escena; el titular y el logo los pone tarjeta()."""
     if not (E.get("CF_CUENTA") and E.get("CF_TOKEN")):
         raise RuntimeError("Faltan CF_CUENTA o CF_TOKEN en .env")
+    # el titular en español no va al dibujante, porque intenta escribirlo
+    escena = preguntar("Describe in English, in at most 30 words, a simple visual scene that illustrates this headline from "
+        "a small riverside colonial town in Veracruz, Mexico. Only objects, places and atmosphere. No names, no acronyms, "
+        "no signs, posters, books or anything with writing. Reply with the description only. Headline: " + titulo)
     r = pedir(f"https://api.cloudflare.com/client/v4/accounts/{E['CF_CUENTA'].strip()}/ai/run/@cf/black-forest-labs/flux-1-schnell",
         {"Authorization": f"Bearer {E['CF_TOKEN'].strip()}"}, {"steps": 4, "prompt":
-         "Vintage engraving illustration, not a photo, dark green and cream colors, centered composition, no text, no letters, "
-         "no logos, no real people. Subject (in Spanish): " + titulo})
-    dato = r["result"]["image"]
-    nombre = foto_propia(nid, io.BytesIO(base64.b64decode(dato)))
-    im = Image.open(os.path.join(IMGS, nombre)); d = ImageDraw.Draw(im)
-    d.rectangle((0, 1290, 1080, 1350), fill="#1F2A1C")
-    d.text((30, 1302), "Ilustración creada con IA", font=letra(30), fill="#F3E9D6")
-    im.save(os.path.join(IMGS, nombre), quality=92)
-    return nombre
+         escena[:600] + " Vintage engraving style illustration, dark green ink on cream paper, purely pictorial."})
+    guardar_base(nid, io.BytesIO(base64.b64decode(r["result"]["image"])), "-ia")
+    return tarjeta(nid, titulo, texto)
 
 ZONA = ZoneInfo("America/Mexico_City")
 
@@ -93,7 +92,7 @@ def auto(clave, titulo, texto, origen):
         cur = c.execute("INSERT OR IGNORE INTO notas(url,titulo,texto,fuente,estado) VALUES(?,?,?,?,'borrador')", (clave, titulo, texto, origen))
         if not cur.rowcount: return "Ya estaba registrado."
         nid = cur.lastrowid
-        c.execute("UPDATE notas SET imagen=? WHERE id=?", (tarjeta(nid, titulo), nid))
+        c.execute("UPDATE notas SET imagen=? WHERE id=?", (tarjeta(nid, titulo, texto), nid))
     aviso = accion(nid, "ahora" if E.get("AUTOPUBLICAR") == "si" else "guardar")
     if not aviso.startswith("Publicada"): avisar(nid)
     return aviso
@@ -140,22 +139,59 @@ def horario():
             except Exception as e: print("Clima:", e)
         time.sleep(300)
 
-def letra(tam):
-    for nombre in (E.get("FUENTE_TTF", "georgiab.ttf"), "DejaVuSerif-Bold.ttf"):
+def letra(tam, tipo="titulo"):
+    nombres = {"titulo": ("ariblk.ttf", "DejaVuSans-Bold.ttf"), "negrita": ("segoeuib.ttf", "DejaVuSans-Bold.ttf"),
+               "normal": ("segoeui.ttf", "DejaVuSans.ttf")}[tipo]
+    for nombre in nombres:
         try: return ImageFont.truetype(nombre, tam)
         except OSError: pass
     return ImageFont.load_default(tam)
 
-def tarjeta(nid, titulo):
-    """Imagen propia con la paleta y el logo: nunca usa fotos de otros medios."""
+def lineas(d, texto, f, ancho):
+    out, actual = [], ""
+    for palabra in texto.split():
+        prueba = (actual + " " + palabra).strip()
+        if d.textlength(prueba, font=f) <= ancho or not actual: actual = prueba
+        else: out.append(actual); actual = palabra
+    return out + [actual] if actual else out
+
+def tarjeta(nid, titulo, texto=""):
+    """Plantilla de El Portal: foto a la izquierda; sección, titular y texto a la derecha."""
+    crema, verde, oscuro, medio, claro = "#F3E9D6", "#47563A", "#1F2A1C", "#6B7A57", "#A7B08E"
+    im = Image.new("RGB", (1080, 1350), crema); d = ImageDraw.Draw(im)
+    # hueco de la imagen: foto propia, ilustración o, si no hay, el logo
+    ia = os.path.join(IMGS, f"base-{nid}-ia.jpg"); foto = os.path.join(IMGS, f"base-{nid}.jpg")
+    base = next((r for r in (foto, ia) if os.path.exists(r)), None)
     logo = Image.open(os.path.join(RAIZ, "logo.jpg")).convert("RGB")
-    im = Image.new("RGB", (1080, 1350), logo.getpixel((5, 5))); d = ImageDraw.Draw(im)
-    d.rectangle((0, 560, 1080, 1350), fill="#47563A")
-    logo.thumbnail((540, 540))
-    im.paste(logo, ((1080 - logo.width) // 2, (560 - logo.height) // 2))
-    d.multiline_text((80, 640), textwrap.fill(titulo[:100], 24), font=letra(62), fill="#F3E9D6", spacing=18)
-    d.text((80, 1260), "El Portal de Tlacotalpan", font=letra(32), fill="#A7B08E")
-    nombre = f"{nid}-{secrets.token_hex(4)}.jpg"; im.save(os.path.join(IMGS, nombre), quality=92)
+    if base: hueco = ImageOps.fit(Image.open(base).convert("RGB"), (470, 980))
+    else:
+        hueco = Image.new("RGB", (470, 980), logo.getpixel((5, 5)))
+        hueco.paste(logo.resize((470, 470)), (0, 255))
+    mascara = Image.new("L", (470, 980), 0); ImageDraw.Draw(mascara).rounded_rectangle((0, 0, 469, 979), 28, fill=255)
+    im.paste(hueco, (48, 155), mascara)
+    if base == ia: d.text((48, 1150), "Ilustración creada con IA", font=letra(24, "normal"), fill=medio)
+    # sección
+    origen = (titulo + " " + texto).lower()
+    seccion = "Clima" if titulo.startswith("Clima") else "Aviso" if titulo.startswith("Aviso") else fuente.categoria(origen)
+    d.rounded_rectangle((566, 155, 1100, 211), 10, fill=verde)
+    d.text((586, 165), seccion.upper(), font=letra(28, "negrita"), fill=crema)
+    # titular: se reduce hasta caber
+    for tam in range(76, 33, -2):
+        f = letra(tam); t = lineas(d, titulo.upper(), f, 466)
+        if len(t) <= 6 and len(t) * tam * 1.12 <= 450 and all(d.textlength(x, font=f) <= 466 for x in t): break
+    y = 240
+    for x in t[:7]: d.text((566, y), x, font=f, fill=oscuro); y += int(tam * 1.12)
+    # cuerpo: sin hashtags; si no cabe, corta con puntos suspensivos
+    cuerpo = " ".join(w for w in texto.split() if not w.startswith("#"))
+    f = letra(32, "normal"); b = lineas(d, cuerpo, f, 466); y += 30
+    cabe = max(0, (1060 - y) // 44)
+    if len(b) > cabe and cabe: b = b[:cabe]; b[-1] = b[-1].rsplit(" ", 1)[0] + "…"
+    for x in b[:cabe]: d.text((566, y), x, font=f, fill=verde); y += 44
+    d.text((566, 1085), "Lee más en la descripción >", font=letra(30, "negrita"), fill=medio)
+    d.line((0, 1220, 1080, 1220), fill=claro, width=2)
+    d.text((48, 1262), "El Portal de Tlacotalpan", font=letra(30, "negrita"), fill=oscuro)
+    d.text((1032, 1262), E.get("IG_USUARIO") or "Tlacotalpan, Veracruz", font=letra(30, "normal"), fill=verde, anchor="ra")
+    nombre = f"{nid}-{secrets.token_hex(4)}.jpg"; im.save(os.path.join(IMGS, nombre), quality=93)
     return nombre
 
 def tg(metodo, **datos):
@@ -185,10 +221,11 @@ def respaldar():
             try: subprocess.run(["rclone", "copy", os.path.join(AQUI, origen), destino], timeout=120, check=True)
             except Exception as e: print("Drive:", e)
 
-def foto_propia(nid, archivo):
-    im = ImageOps.fit(ImageOps.exif_transpose(Image.open(archivo)).convert("RGB"), (1080, 1350))
-    nombre = f"foto-{nid}-{secrets.token_hex(4)}.jpg"; im.save(os.path.join(IMGS, nombre), quality=92)
-    return nombre
+def guardar_base(nid, archivo, sufijo=""):
+    im = ImageOps.exif_transpose(Image.open(archivo)).convert("RGB"); im.thumbnail((1600, 1600))
+    for viejo in (f"base-{nid}.jpg", f"base-{nid}-ia.jpg"):
+        if os.path.exists(os.path.join(IMGS, viejo)): os.remove(os.path.join(IMGS, viejo))
+    im.save(os.path.join(IMGS, f"base-{nid}{sufijo}.jpg"), quality=92)
 
 candado = threading.Lock()
 
@@ -216,7 +253,7 @@ def _buscar():
                         (n["url"], r["titulo"] if ok else n["titulo"], r["texto"] if ok else n["resumen"], n["fuente"],
                          "borrador" if ok else "descartada", None if ok else r.get("motivo") or "No se consideró nota"))
                     if ok and cur.rowcount:
-                        c.execute("UPDATE notas SET imagen=? WHERE id=?", (tarjeta(cur.lastrowid, r["titulo"]), cur.lastrowid)); hechas += 1
+                        c.execute("UPDATE notas SET imagen=? WHERE id=?", (tarjeta(cur.lastrowid, r["titulo"], r["texto"]), cur.lastrowid)); hechas += 1
                 if ok and cur.rowcount: avisar(cur.lastrowid)
             except Exception as e: print("Redacción:", e)
 
@@ -261,7 +298,7 @@ HTML = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=
 h1{font:700 24px Georgia}article{border-top:2px solid #47563A;padding:16px 0}img{width:100%}
 input,textarea{width:100%;box-sizing:border-box;padding:10px;margin:4px 0;font:inherit}
 button{background:#47563A;color:#F3E9D6;border:0;border-radius:8px;padding:12px 16px;margin:4px 4px 0 0;font:inherit}</style>
-<h1>El Portal de Tlacotalpan</h1><small>Versión 12</small><p>{{aviso}}</p>
+<h1>El Portal de Tlacotalpan</h1><small>Versión 15</small><p>{{aviso}}</p>
 {% if not session.ok %}<form method=post action=/entrar><input type=password name=clave placeholder="Tu clave" required><button>Entrar</button></form>
 {% else %}<form method=post action=/buscar><input type=hidden name=t value="{{session.t}}"><button>Buscar noticias ahora</button></form>
 <p>{% for e,t in cifras %}{{e}}: {{t}}. {% endfor %}</p>
@@ -271,10 +308,10 @@ button{background:#47563A;color:#F3E9D6;border:0;border-radius:8px;padding:12px 
 <input type=hidden name=t value="{{session.t}}"><textarea name=material rows=6 required placeholder="Pega el texto y los datos (qué, dónde, cuándo)"></textarea>
 <input name=fuente required placeholder="Quién lo publicó"><input name=url placeholder="Enlace (opcional)">
 <p>Foto (opcional, sin logos y con permiso)<input type=file name=foto accept="image/*"></p><button>Redactar</button></form></details>
-{% for n in notas %}<article><img src="/img/{{n.imagen}}" alt=""><form method=post action="/nota/{{n.id}}">
+{% for n in notas %}<article><img src="/img/{{n.imagen}}" alt=""><form method=post action="/nota/{{n.id}}" enctype=multipart/form-data>
 <input type=hidden name=t value="{{session.t}}"><input name=titulo value="{{n.titulo}}" maxlength=100>
 <textarea name=texto rows=7>{{n.texto}}</textarea><p>{% if n.url.startswith("http") %}<a href="{{n.url}}" target=_blank rel=noopener>Revisar la fuente: {{n.fuente}}</a>{% else %}Fuente: {{n.fuente}}{% endif %}</p>
-<p>{{n.error or ''}}</p><button name=a value=publicar>Poner en la fila</button><button name=a value=ahora>Publicar ya</button><button name=a value=ilustrar>Ilustrar con IA</button><button name=a value=guardar>Guardar cambios</button>
+<p>Cambiar foto (mejor vertical, sin logos y con permiso)<input type=file name=foto accept="image/*"></p><p>{{n.error or ''}}</p><button name=a value=publicar>Poner en la fila</button><button name=a value=ahora>Publicar ya</button><button name=a value=ilustrar>Ilustrar con IA</button><button name=a value=guardar>Guardar cambios</button>
 <button name=a value=descartar>Descartar</button></form></article>{% else %}<p>No hay borradores. Revisa las descartadas o toca Buscar noticias.</p>{% endfor %}
 <h2>Noticias descartadas</h2>{% for n in descartadas %}<article><b>{{n.titulo}}</b><p>{{n.texto}}</p>
 <p>{{n.fuente}}. Motivo: {{n.error or 'descartada'}}</p>{% if n.url.startswith("http") %}<a href="{{n.url}}" target=_blank rel=noopener>Ver noticia</a>{% endif %}
@@ -290,6 +327,24 @@ def inicio():
     with open(os.path.join(RAIZ, "bot", "paginas.txt"), encoding="utf-8") as a:
         paginas = [[x.strip() for x in l.split("|")] for l in a if "|" in l]
     return render_template_string(HTML, paginas=paginas, notas=notas, descartadas=descartadas, cifras=cifras, aviso=session.pop("aviso", ""))
+
+ESTAD = """<!doctype html><meta charset=utf-8><style>body{background:#F3E9D6;color:#1F2A1C;font:16px system-ui;max-width:900px;margin:auto;padding:24px}
+h1{font:700 26px Georgia}.c{display:inline-block;min-width:150px;background:#47563A;color:#F3E9D6;border-radius:12px;padding:16px;margin:6px}
+.c b{display:block;font-size:34px}td{padding:6px 16px 6px 0;border-bottom:1px solid #A7B08E}</style>
+{% if not session.ok %}<p>Entra primero en la pestaña Noticias y pulsa Recargar.</p>{% else %}<h1>Tu redacción</h1>
+{% for e,t in estados %}<div class=c><b>{{t}}</b>{{e}}</div>{% endfor %}<h1>Redes sociales</h1>
+{% for m in ['Alcance','Reacciones','Comentarios','Seguidores'] %}<div class=c><b>—</b>{{m}}</div>{% endfor %}
+<p>Sin datos: falta conectar Facebook e Instagram por la API de Meta.</p><h1>Últimas publicadas</h1>
+<table>{% for n in ultimas %}<tr><td>{{n.titulo}}<td>{{n.fuente}}{% else %}<tr><td>Todavía ninguna.{% endfor %}</table>{% endif %}"""
+
+@app.get("/estadisticas")
+def estadisticas():
+    estados, ultimas = [], []
+    if session.get("ok"):
+        with db() as c:
+            estados = c.execute("SELECT estado, COUNT(*) FROM notas GROUP BY estado").fetchall()
+            ultimas = c.execute("SELECT titulo, fuente FROM notas WHERE estado='publicada' ORDER BY id DESC LIMIT 15").fetchall()
+    return render_template_string(ESTAD, estados=estados, ultimas=ultimas)
 
 @app.post("/entrar")
 def entrar():
@@ -317,8 +372,8 @@ def accion(nid, a, titulo=None, texto=None):
     try:
         if a == "ilustrar":
             with db() as c:
-                t = c.execute("SELECT titulo FROM notas WHERE id=?", (nid,)).fetchone()[0]
-                c.execute("UPDATE notas SET imagen=? WHERE id=?", (ilustrar(nid, t), nid))
+                t = c.execute("SELECT titulo, texto FROM notas WHERE id=?", (nid,)).fetchone()
+                c.execute("UPDATE notas SET imagen=? WHERE id=?", (ilustrar(nid, t[0], t[1]), nid))
             aviso = "Ilustración lista."
         elif a == "descartar": estado, aviso = "descartada", "Nota descartada."
         else:
@@ -326,7 +381,7 @@ def accion(nid, a, titulo=None, texto=None):
                 n = c.execute("SELECT * FROM notas WHERE id=?", (nid,)).fetchone()
                 if titulo is not None:
                     img = n["imagen"]
-                    if titulo != n["titulo"] and not img.startswith("foto"): img = tarjeta(nid, titulo)
+                    if (titulo, texto) != (n["titulo"], n["texto"]): img = tarjeta(nid, titulo, texto)
                     c.execute("UPDATE notas SET titulo=?, texto=?, imagen=?, error=NULL WHERE id=?", (titulo, texto, img, nid))
                 n = c.execute("SELECT * FROM notas WHERE id=?", (nid,)).fetchone()
             if a == "publicar":
@@ -344,6 +399,18 @@ def accion(nid, a, titulo=None, texto=None):
 @app.post("/nota/<int:nid>")
 def nota(nid):
     protegido(); f = request.form
+    foto = request.files.get("foto")
+    if foto and foto.filename and f["a"] != "descartar":
+        try:
+            with db() as c:
+                if c.execute("SELECT 1 FROM notas WHERE id=? AND estado='borrador'", (nid,)).fetchone():
+                    guardar_base(nid, foto)
+                    c.execute("UPDATE notas SET imagen=? WHERE id=?", (tarjeta(nid, f["titulo"], f["texto"]), nid))
+        except Exception as e:
+            session["aviso"] = f"No se pudo usar la foto: {e}"; return redirect("/")
+        if f["a"] != "guardar":  # primero revisa cómo quedó antes de publicar
+            accion(nid, "guardar", f["titulo"], f["texto"]); session["aviso"] = "Foto puesta. Revísala y vuelve a publicar."
+            return redirect("/")
     session["aviso"] = accion(nid, f["a"], f["titulo"], f["texto"])
     return redirect("/")
 
@@ -374,7 +441,8 @@ def recuperar(nid, n, foto=None):
     except Exception as e:
         aviso = f"La IA no respondió ({e}). Quedó el texto original: reescríbelo antes de publicar."
     if es_fuerte(titulo + " " + texto): aviso = "OJO: parece tema fuerte. Revísalo antes de publicar."
-    img = foto_propia(nid, foto) if foto else tarjeta(nid, titulo)
+    if foto: guardar_base(nid, foto)
+    img = tarjeta(nid, titulo, texto)
     with db() as c: c.execute("UPDATE notas SET titulo=?, texto=?, imagen=?, estado='borrador', error=? WHERE id=?",
                               (titulo, texto, img, None if aviso.startswith("Borrador") else aviso, nid))
     return aviso
@@ -420,7 +488,7 @@ def aviso_escolar(token):
             with db() as c:
                 cur = c.execute("INSERT OR IGNORE INTO notas(url,titulo,texto,fuente,estado) VALUES(?,?,?,?,'borrador')", (clave, titulo, texto, escuela))
                 if cur.rowcount:
-                    c.execute("UPDATE notas SET imagen=? WHERE id=?", (tarjeta(cur.lastrowid, titulo), cur.lastrowid))
+                    c.execute("UPDATE notas SET imagen=? WHERE id=?", (tarjeta(cur.lastrowid, titulo, texto), cur.lastrowid))
             if cur.rowcount: avisar(cur.lastrowid)
         else: auto(clave, titulo, texto, escuela)
         r = "Recibido. Gracias."
@@ -437,7 +505,7 @@ def reloj():
 
 if __name__ == "__main__":
     from waitress import serve
-    print("El Portal, versión 12")
+    print("El Portal, versión 15")
     threading.Thread(target=escuchar, daemon=True).start()
     threading.Thread(target=horario, daemon=True).start()
     threading.Thread(target=reloj, daemon=True).start()
