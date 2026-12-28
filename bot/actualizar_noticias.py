@@ -67,6 +67,18 @@ def parsear(xml):
                         "fecha": d["fecha"], "categoria": categoria(d["titulo"] + " " + d["resumen"]), "url": u, "imagen": d["imagen"]})
     return out
 
+def noticias_de(q):
+    """Bing primero; si no responde con un RSS válido o viene vacío, Google Noticias."""
+    t = urllib.parse.quote(q)
+    for url in ("https://www.bing.com/news/search?format=rss&mkt=es-MX&q=" + t,
+                "https://news.google.com/rss/search?hl=es-419&gl=MX&ceid=MX:es-419&q=" + t + "%20when:3d"):
+        try:
+            lista = parsear(get(url, 2000000))
+            if lista: return lista
+        except Exception as e:
+            print("Sin lectura de", urllib.parse.urlparse(url).netloc, "para", q, "-", type(e).__name__)
+    return []
+
 def og_imagen(url):
     try:
         h = get(url, 250000).decode("utf-8", "ignore")
@@ -81,10 +93,7 @@ def main():
     except Exception: previas = []
     todas = [n for n in previas if n["url"] != "#"]
     for q in consultas():
-        try:
-            todas += parsear(get("https://www.bing.com/news/search?format=rss&mkt=es-MX&q=" + urllib.parse.quote(q)))
-        except Exception as e:
-            print("Error con", q, e)
+        todas += noticias_de(q)
     vistos, unicas = set(), []
     for n in sorted(todas, key=lambda x: x["fecha"], reverse=True):
         clave = re.sub(r"\W+", "", n["titulo"].lower())[:60]
