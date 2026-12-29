@@ -1,6 +1,6 @@
 """Diseño común del dashboard."""
 MENU = [("/", "Noticias"), ("/inicio", "Inicio"), ("/deportes", "Ligas"), ("/transmisiones", "Transmisiones"), ("/control", "Control y sitio"),
-        ("/agenda", "Agenda"), ("/estadisticas", "Estadísticas"), ("/equipo", "Equipo y claves")]
+        ("/agenda", "Agenda"), ("/estadisticas", "Estadísticas"), ("/anuncios", "Anuncios"), ("/equipo", "Equipo y claves")]
 CSS = """*{box-sizing:border-box}body{margin:0;background:#FAF7F0;color:#1F2A1C;font:15px 'Segoe UI',system-ui}
 nav{position:fixed;inset:0 auto 0 0;width:220px;background:#1F2A1C;padding:18px}nav img{width:100%;border-radius:14px}
 nav small{display:block;color:#A7B08E;letter-spacing:.2em;margin:10px 0 18px}nav a{display:block;color:#F3E9D6;text-decoration:none;padding:10px 12px;border-radius:10px}

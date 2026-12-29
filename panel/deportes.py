@@ -17,6 +17,8 @@ def registrar(P):
           gl INT, gv INT, pen TEXT, goles TEXT, UNIQUE(liga,jornada,local,visitante));
         CREATE TABLE IF NOT EXISTS equipos(id INTEGER PRIMARY KEY, liga INT, nombre TEXT, g INT DEFAULT 0, e INT DEFAULT 0, p INT DEFAULT 0, gf INT DEFAULT 0, gc INT DEFAULT 0, pts INT DEFAULT 0, UNIQUE(liga,nombre));
         CREATE TABLE IF NOT EXISTS jugadores(id INTEGER PRIMARY KEY, liga INT, nombre TEXT, equipo TEXT, numero TEXT, posicion TEXT, goles INT DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS anuncios(id INTEGER PRIMARY KEY, nombre TEXT, enlace TEXT);
+        CREATE TABLE IF NOT EXISTS roles(nombre TEXT PRIMARY KEY, rol TEXT);
         CREATE TABLE IF NOT EXISTS agenda(id INTEGER PRIMARY KEY, fecha TEXT, titulo TEXT, quien TEXT);
         CREATE TABLE IF NOT EXISTS usuarios(nombre TEXT PRIMARY KEY, sal BLOB, hash BLOB);""")
         return c
@@ -112,7 +114,7 @@ def registrar(P):
         return pagina("""<h1>{{l.nombre}}</h1><article><h2>Calendario y marcadores</h2><form method=post enctype=multipart/form-data>""" + T + """<input type=file name=foto accept="image/*"><button name=a value=leer>Leer foto con IA</button>
           <p>jornada;fecha;local;visitante;goles;goles;penales (L o V)<textarea name=lineas rows=6>{{propuesta}}</textarea><button name=a value=guardar>Sí, guardar</button><button name=a value=nota>Generar nota</button></form></article>
           <article><h2>Posiciones</h2>""" + TABLA + """</article><article><h2>Equipos</h2><p>Si empiezas a media temporada, escribe lo que ya llevan: G, E, P, GF, GC, Pts. Después solo captura los partidos nuevos.
-          {% for q in eq %}<form method=post action="/liga/{{l.id}}/equipo">""" + T + """<input type=hidden name=id value="{{q.id}}"><input name=nombre value="{{q.nombre}}">{% for k in 'g','e','p','gf','gc','pts' %}{{k|upper}} <input class=n name={{k}} value="{{q[k]}}">{% endfor %}<button>Guardar</button><button name=borrar value=1>Quitar</button></form>{% endfor %}
+          {% for q in eq %}<form method=post action="/liga/{{l.id}}/equipo">""" + T + """<input type=hidden name=id value="{{q.id}}"><input name=nombre value="{{q.nombre}}">{% for k in 'g','e','p','gf','gc','pts' %}{{k|upper}} <input class=n name={{k}} value="{{q[k]}}">{% endfor %}<button>Guardar</button><button name=borrar value=1>Quitar</button></form><form method=post enctype=multipart/form-data action="/liga/{{l.id}}/logo">""" + T + """<input type=hidden name=id value="{{q.id}}">Logo <input type=file name=logo accept="image/*" required><button>Subir logo</button></form>{% endfor %}
           <form method=post action="/liga/{{l.id}}/equipo">""" + T + """<input name=nombre required placeholder="Nuevo equipo"><button>Agregar equipo</button></form></article>
           <article><h2>Jugadores</h2>{% for j in jug + [none] %}<form method=post action="/liga/{{l.id}}/jugador">""" + T + """{% if j %}<input type=hidden name=id value="{{j.id}}">{% endif %}<input name=nombre required placeholder="Nombre del jugador" value="{{j.nombre if j}}"><select name=equipo>{% for q in pos %}<option {{'selected' if j and j.equipo==q.e}}>{{q.e}}{% endfor %}</select><input class=n name=numero placeholder="#" value="{{j.numero if j}}"><input name=posicion placeholder="Posición" value="{{j.posicion if j}}">Goles previos <input class=n name=goles value="{{j.goles if j else 0}}"><button>{{'Guardar' if j else 'Agregar jugador'}}</button>{% if j %}<button name=borrar value=1>Quitar</button>{% endif %}</form>{% endfor %}</article>
           <article><h2>Partidos</h2>{% for p in partidos %}<form method=post action="/partido/{{p.id}}">""" + T + """J <input class=n name=jornada value="{{p.jornada}}"><input name=fecha value="{{p.fecha or ''}}" placeholder="AAAA-MM-DD"><input name=local value="{{p.local}}"><input class=n name=gl value="{{'' if p.gl is none else p.gl}}"> - <input class=n name=gv value="{{'' if p.gv is none else p.gv}}"><input name=visitante value="{{p.visitante}}">
@@ -206,15 +208,17 @@ def registrar(P):
             else:
                 clave, sal = secrets.token_urlsafe(9), os.urandom(16)
                 guardar("INSERT OR REPLACE INTO usuarios VALUES(?,?,?)", n, sal, hashlib.scrypt(clave.encode(), salt=sal, n=2**14, r=8, p=1))
+                guardar("INSERT OR REPLACE INTO roles VALUES(?,?)", n, request.form.get("rol", "Editor"))
                 session["aviso"] = f"Clave de {n}: {clave} (cópiala ahora, no se vuelve a mostrar)"
             return redirect("/equipo")
-        return pagina("""<h1>Equipo y claves</h1><article><form method=post>""" + T + """<input name=nombre required placeholder="Nombre del integrante"><button>Crear o renovar clave</button></form></article>
+        return pagina("""<h1>Equipo y claves</h1><article><form method=post>""" + T + """<input name=nombre required placeholder="Nombre del integrante"><select name=rol><option>Editor<option>Redacción<option>Deportes</select><button>Crear o renovar clave</button></form></article>
           {% for u in us %}<article><b>{{u.nombre}}</b><form method=post>""" + T + """<input type=hidden name=nombre value="{{u.nombre}}"><button name=quitar value=1>Quitar acceso</button></form></article>{% endfor %}""", us=filas("SELECT nombre FROM usuarios"))
 
     def usuario(clave):
         for u in filas("SELECT * FROM usuarios"):
             if hmac.compare_digest(hashlib.scrypt(clave.encode(), salt=u["sal"], n=2**14, r=8, p=1), u["hash"]): return u["nombre"]
     P.usuario = usuario
+    P.rol_de = lambda n: next((r["rol"] for r in filas("SELECT rol FROM roles WHERE nombre=?", n)), "Editor")
 
     def publicar():
         """Genera el sitio con lo publicado y lo sube a GitHub."""
@@ -224,10 +228,51 @@ def registrar(P):
                 web.subir(web.generar(filas("SELECT * FROM notas WHERE estado='publicada' ORDER BY id DESC LIMIT 40"),
                     filas("SELECT * FROM ligas ORDER BY deporte,nombre"), tabla,
                     lambda i: filas("SELECT * FROM partidos WHERE liga=? ORDER BY jornada,fecha", i), P.IMGS,
-                    lambda i: filas("SELECT * FROM jugadores WHERE liga=? ORDER BY equipo,nombre", i)), E["WEB_REPO"], E["GH_TOKEN"])
+                    lambda i: filas("SELECT * FROM jugadores WHERE liga=? ORDER BY equipo,nombre", i),
+                    filas("SELECT * FROM anuncios"), lambda i: filas("SELECT * FROM equipos WHERE liga=?", i), P.letra), E["WEB_REPO"], E["GH_TOKEN"])
             except Exception as ex: return f"No se pudo publicar en la web: {ex}"
         return "Sitio enviado. Puede tardar unos minutos en verse."
     P.publicar_sitio = publicar
+
+    AREAS = {"Deportes": ("/liga", "/partido", "/deportes", "/transmisiones", "/publicar-web"), "Redacción": ("/nota", "/redactar", "/buscar", "/recuperar", "/paginas", "/agenda")}
+    @app.before_request
+    def permisos():
+        rol = session.get("rol"); ruta = request.path
+        if rol in AREAS and request.method == "POST" and ruta not in ("/entrar",) and not ruta.startswith(AREAS[rol]):
+            session["aviso"] = f"Tu clave es de {rol}: no puede hacer eso."; return redirect("/inicio")
+
+    @app.after_request
+    def actualizar_web(r):  # cambios en ligas, equipos o marcadores salen solos
+        if request.method == "POST" and session.get("ok") and request.path.startswith(("/liga/", "/partido/", "/anuncios")) and E.get("GH_TOKEN"):
+            threading.Thread(target=lambda: en_contexto(), daemon=True).start()
+        return r
+    def en_contexto():
+        with app.app_context(): print(publicar())
+
+    @app.route("/anuncios", methods=["GET", "POST"])
+    def anuncios():
+        if request.method == "POST":
+            protegido(); f = request.form
+            try:
+                if "quitar" in f: guardar("DELETE FROM anuncios WHERE id=?", f["quitar"])
+                else:
+                    im = P.Image.open(request.files["imagen"]).convert("RGB"); im.thumbnail((1400, 1400))
+                    enlace = f["enlace"].strip() if f["enlace"].strip().startswith("http") else ""
+                    n = guardar("INSERT INTO anuncios(nombre,enlace) VALUES(?,?)", f["nombre"], enlace); im.save(os.path.join(P.IMGS, f"ad-{n}.jpg"))
+                    session["aviso"] = "Anuncio agregado. La web se actualiza en unos minutos."
+            except Exception as ex: session["aviso"] = f"No se pudo: {ex}"
+            return redirect("/anuncios")
+        return pagina("""<h1>Anuncios</h1><article><form method=post enctype=multipart/form-data>""" + T + """<input name=nombre required placeholder="Negocio"><input name=enlace placeholder="Enlace o https://wa.me/52... (opcional)"><input type=file name=imagen accept="image/*" required><button>Publicar anuncio</button></form></article>
+          {% for a in ads %}<article><b>{{a.nombre}}</b> {{a.enlace}}<form method=post>""" + T + """<button name=quitar value="{{a.id}}">Quitar</button></form></article>{% endfor %}""", ads=filas("SELECT * FROM anuncios"))
+
+    @app.post("/liga/<int:lid>/logo")
+    def logo_equipo(lid):
+        protegido()
+        try:
+            im = P.Image.open(request.files["logo"]).convert("RGBA"); im.thumbnail((300, 300))
+            im.save(os.path.join(P.IMGS, f"logo-{int(request.form['id'])}.png")); session["aviso"] = "Logo guardado."
+        except Exception: session["aviso"] = "Elige una imagen válida."
+        return redirect(f"/liga/{lid}")
 
     @app.post("/liga/<int:lid>/borrar")
     def borrar_liga(lid):
