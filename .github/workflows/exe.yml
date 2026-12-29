@@ -10,7 +10,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r panel/requirements.txt pyinstaller
-      - run: pyinstaller --onefile --name ElPortal --paths bot --paths panel --collect-data tzdata --add-data "logo.jpg;." --add-data "bot/paginas.txt;bot" --add-data "bot/localidades.txt;." panel/escritorio.py
+      - run: pyinstaller --onefile --windowed --icon panel/icono.ico --add-data "panel/icono.ico;." --name ElPortal --paths bot --paths panel --collect-data tzdata --add-data "logo.jpg;." --add-data "bot/paginas.txt;bot" --add-data "bot/localidades.txt;." panel/escritorio.py
       - uses: actions/upload-artifact@v4
         with:
           name: ElPortal
