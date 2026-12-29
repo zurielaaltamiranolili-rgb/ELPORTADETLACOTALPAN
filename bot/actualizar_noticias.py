@@ -71,7 +71,7 @@ def noticias_de(q):
     """Bing primero; si no responde con un RSS válido o viene vacío, Google Noticias."""
     t = urllib.parse.quote(q)
     for url in ("https://www.bing.com/news/search?format=rss&mkt=es-MX&q=" + t,
-                "https://news.google.com/rss/search?hl=es-419&gl=MX&ceid=MX:es-419&q=" + t + "%20when:3d"):
+                "https://news.google.com/rss/search?hl=es-419&gl=MX&ceid=MX:es-419&q=" + t + "%20when:7d"):
         try:
             lista = parsear(get(url, 2000000))
             if "Tlacotalpan" in q:  # hay localidades con nombres comunes: exige la mención
