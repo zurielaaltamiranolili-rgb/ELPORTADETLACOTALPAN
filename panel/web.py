@@ -29,16 +29,16 @@ def pagina(titulo, cuerpo, r=""):
 <footer><div class=w><div class=m style=font-size:2rem>EL PORTAL</div>Una mirada regional desde Tlacotalpan, Veracruz.</div></footer></html>"""
 
 def tarjeta(n):
-    return f"""<a class=c href="noticia/{n['id']}.html"><img src="img/{n['id']}.jpg" alt=""><h3>{e(n['titulo'])}</h3><small>{e(n['fuente'])}</small></a>"""
+    return f"""<a class=c href="noticia/{n['id']}.html"><img src="img/{n['id']}.jpg" alt=""><h3>{e(n['titulo'])}</h3></a>"""
 
-def generar(notas, ligas, tabla, partidos, carpeta_img):
+def generar(notas, ligas, tabla, partidos, carpeta_img, jugadores):
     sitio = {}
     for n in notas:
         ruta = next((os.path.join(carpeta_img, x) for x in (f"base-{n['id']}.jpg", f"base-{n['id']}-ia.jpg", n["imagen"]) if x and os.path.exists(os.path.join(carpeta_img, x))), None)
         if not ruta: continue
         im = Image.open(ruta).convert("RGB"); im.thumbnail((1100, 1400)); b = io.BytesIO(); im.save(b, "JPEG", quality=82); sitio[f"img/{n['id']}.jpg"] = b.getvalue()
         texto = "".join(f"<p>{e(p)}</p>" for p in n["texto"].split("\n") if p and not p.startswith("#"))
-        sitio[f"noticia/{n['id']}.html"] = pagina(n["titulo"], f"""<article><h1>{e(n['titulo'])}</h1><small>Fuente: {e(n['fuente'])}</small><img src="../img/{n['id']}.jpg" alt="">{texto}</article>""", "../")
+        sitio[f"noticia/{n['id']}.html"] = pagina(n["titulo"], f"""<article><h1>{e(n['titulo'])}</h1><img src="../img/{n['id']}.jpg" alt="">{texto}</article>""", "../")
     con = [n for n in notas if f"noticia/{n['id']}.html" in sitio]
     historias = [n for n in con if not n["titulo"].startswith("Clima")]
     clima = next((n for n in con if n["titulo"].startswith("Clima")), None)
@@ -58,10 +58,19 @@ def generar(notas, ligas, tabla, partidos, carpeta_img):
         pos, gol = tabla(l["id"])
         filas = "".join(f"<tr><td>{i}<td>{e(r['e'])}<td>{r['J']}<td>{r['G']}<td>{r['E']}<td>{r['P']}<td>{r['GF']-r['GC']:+}<td><b>{r['Pts']}</b>" for i, r in enumerate(pos, 1))
         juegos = "".join(f"<tr><td>J{p['jornada']}<td>{e(p['fecha'] or '')}<td>{e(p['local'])}<td><b>{'vs' if p['gl'] is None or p['gv'] is None else str(p['gl'])+' - '+str(p['gv'])}</b><td>{e(p['visitante'])}" for p in partidos(l["id"]))
-        video = f'<section><h2>Transmisión</h2><iframe src="https://www.youtube.com/embed/{e(l["video"])}" allowfullscreen></iframe></section>' if l["video"] else ""
+        video = f'<section><h2>Transmisión</h2><iframe src="https://www.youtube.com/embed/{e(l["video"])}" allowfullscreen></iframe></section>' if l["video"] else "<section><h2>Transmisión</h2><p>No hay transmisión en este momento.</p></section>"
+        plantel = "".join(f"<tr><td>{e(j['numero'] or '')}<td>{e(j['nombre'])}<td>{e(j['equipo'] or '')}<td>{e(j['posicion'] or '')}" for j in jugadores(l["id"]))
+        if plantel: plantel = f"<section><h2>Jugadores</h2><table><tr><th>#<th>Nombre<th>Equipo<th>Posición{plantel}</table></section>"
         goleo = "<section><h2>Goleo</h2>" + "".join(f"<p>{e(n)}: <b>{x}</b></p>" for n, x in gol) + "</section>" if gol else ""
-        sitio[f"deportes/{l['slug']}.html"] = pagina(l["nombre"], f"""<h1 style=font-size:3.5rem>{e(l['nombre'])}</h1>{video}<section><h2>Posiciones</h2><table><tr><th>#<th>Equipo<th>PJ<th>G<th>E<th>P<th>DG<th>Pts{filas}</table></section><section><h2>Partidos</h2><table>{juegos}</table></section>{goleo}""", "../")
+        sitio[f"deportes/{l['slug']}.html"] = pagina(l["nombre"], f"""<h1 style=font-size:3.5rem>{e(l['nombre'])}</h1>{video}<section><h2>Posiciones</h2><table><tr><th>#<th>Equipo<th>PJ<th>G<th>E<th>P<th>DG<th>Pts{filas}</table></section><section><h2>Partidos</h2><table>{juegos}</table></section>{goleo}{plantel}""", "../")
     return sitio
+
+def borrar(rutas, repo, token):
+    h = {"Authorization": f"Bearer {token}"}
+    for ruta in rutas:
+        url = f"https://api.github.com/repos/{repo}/contents/{ruta}"
+        viejo = requests.get(url, headers=h, timeout=30)
+        if viejo.ok: requests.delete(url, headers=h, json={"message": "Quitar del sitio", "sha": viejo.json()["sha"]}, timeout=30).raise_for_status()
 
 def subir(sitio, repo, token):
     h = {"Authorization": f"Bearer {token}"}

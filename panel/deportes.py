@@ -1,6 +1,6 @@
 """Ligas, transmisiones, agenda, claves del equipo y publicación del sitio deportivo."""
 import base64, hashlib, hmac, json, os, re, secrets
-from datetime import datetime
+from datetime import datetime, timedelta
 import threading
 import web
 from flask import request, session, redirect, render_template_string, send_from_directory, abort
@@ -15,6 +15,8 @@ def registrar(P):
         c.executescript("""CREATE TABLE IF NOT EXISTS ligas(id INTEGER PRIMARY KEY, nombre TEXT, deporte TEXT, slug TEXT UNIQUE, video TEXT);
         CREATE TABLE IF NOT EXISTS partidos(id INTEGER PRIMARY KEY, liga INT, jornada INT, fecha TEXT, local TEXT, visitante TEXT,
           gl INT, gv INT, pen TEXT, goles TEXT, UNIQUE(liga,jornada,local,visitante));
+        CREATE TABLE IF NOT EXISTS equipos(id INTEGER PRIMARY KEY, liga INT, nombre TEXT, g INT DEFAULT 0, e INT DEFAULT 0, p INT DEFAULT 0, gf INT DEFAULT 0, gc INT DEFAULT 0, pts INT DEFAULT 0, UNIQUE(liga,nombre));
+        CREATE TABLE IF NOT EXISTS jugadores(id INTEGER PRIMARY KEY, liga INT, nombre TEXT, equipo TEXT, numero TEXT, posicion TEXT, goles INT DEFAULT 0);
         CREATE TABLE IF NOT EXISTS agenda(id INTEGER PRIMARY KEY, fecha TEXT, titulo TEXT, quien TEXT);
         CREATE TABLE IF NOT EXISTS usuarios(nombre TEXT PRIMARY KEY, sal BLOB, hash BLOB);""")
         return c
@@ -29,6 +31,10 @@ def registrar(P):
 
     def tabla(lid):
         t, g = {}, {}
+        for q in filas("SELECT * FROM equipos WHERE liga=?", lid):
+            t[q["nombre"]] = dict(e=q["nombre"], J=q["g"] + q["e"] + q["p"], G=q["g"], E=q["e"], P=q["p"], GF=q["gf"], GC=q["gc"], Pts=q["pts"])
+        for j in filas("SELECT * FROM jugadores WHERE liga=?", lid):
+            if j["goles"]: g[j["nombre"]] = j["goles"]
         for p in filas("SELECT * FROM partidos WHERE liga=?", lid):
             for e in (p["local"], p["visitante"]): t.setdefault(e, dict(e=e, J=0, G=0, E=0, P=0, GF=0, GC=0, Pts=0))
             if p["gl"] is None or p["gv"] is None: continue
@@ -105,16 +111,71 @@ def registrar(P):
         pos, gol = tabla(lid)
         return pagina("""<h1>{{l.nombre}}</h1><article><h2>Calendario y marcadores</h2><form method=post enctype=multipart/form-data>""" + T + """<input type=file name=foto accept="image/*"><button name=a value=leer>Leer foto con IA</button>
           <p>jornada;fecha;local;visitante;goles;goles;penales (L o V)<textarea name=lineas rows=6>{{propuesta}}</textarea><button name=a value=guardar>Sí, guardar</button><button name=a value=nota>Generar nota</button></form></article>
-          <article><h2>Posiciones</h2>""" + TABLA + """</article><article><h2>Partidos</h2>{% for p in partidos %}<form method=post action="/partido/{{p.id}}">""" + T + """J{{p.jornada}} · {{p.fecha}} · {{p.local}} <input class=n name=gl value="{{'' if p.gl is none else p.gl}}"> - <input class=n name=gv value="{{'' if p.gv is none else p.gv}}"> {{p.visitante}}
-          <input name=goles value="{{p.goles or ''}}" placeholder="Goleadores (opcional): Nombre:2, Nombre:1"><button>Guardar marcador</button></form><hr>{% else %}<p>Sube el calendario para empezar.{% endfor %}</article><form method=post action="/liga/{{l.id}}/borrar">""" + T + """<input name=seguro placeholder="Escribe BORRAR"><button>Borrar liga</button></form>""",
-          l=l[0], pos=pos, propuesta=propuesta, partidos=filas("SELECT * FROM partidos WHERE liga=? ORDER BY jornada,fecha", lid))
+          <article><h2>Posiciones</h2>""" + TABLA + """</article><article><h2>Equipos</h2><p>Si empiezas a media temporada, escribe lo que ya llevan: G, E, P, GF, GC, Pts. Después solo captura los partidos nuevos.
+          {% for q in eq %}<form method=post action="/liga/{{l.id}}/equipo">""" + T + """<input type=hidden name=id value="{{q.id}}"><input name=nombre value="{{q.nombre}}">{% for k in 'g','e','p','gf','gc','pts' %}{{k|upper}} <input class=n name={{k}} value="{{q[k]}}">{% endfor %}<button>Guardar</button><button name=borrar value=1>Quitar</button></form>{% endfor %}
+          <form method=post action="/liga/{{l.id}}/equipo">""" + T + """<input name=nombre required placeholder="Nuevo equipo"><button>Agregar equipo</button></form></article>
+          <article><h2>Jugadores</h2>{% for j in jug + [none] %}<form method=post action="/liga/{{l.id}}/jugador">""" + T + """{% if j %}<input type=hidden name=id value="{{j.id}}">{% endif %}<input name=nombre required placeholder="Nombre del jugador" value="{{j.nombre if j}}"><select name=equipo>{% for q in pos %}<option {{'selected' if j and j.equipo==q.e}}>{{q.e}}{% endfor %}</select><input class=n name=numero placeholder="#" value="{{j.numero if j}}"><input name=posicion placeholder="Posición" value="{{j.posicion if j}}">Goles previos <input class=n name=goles value="{{j.goles if j else 0}}"><button>{{'Guardar' if j else 'Agregar jugador'}}</button>{% if j %}<button name=borrar value=1>Quitar</button>{% endif %}</form>{% endfor %}</article>
+          <article><h2>Partidos</h2>{% for p in partidos %}<form method=post action="/partido/{{p.id}}">""" + T + """J <input class=n name=jornada value="{{p.jornada}}"><input name=fecha value="{{p.fecha or ''}}" placeholder="AAAA-MM-DD"><input name=local value="{{p.local}}"><input class=n name=gl value="{{'' if p.gl is none else p.gl}}"> - <input class=n name=gv value="{{'' if p.gv is none else p.gv}}"><input name=visitante value="{{p.visitante}}">
+          <select name=pen><option value="">Sin penales<option value=L {{'selected' if p.pen=='L'}}>Penales: local<option value=V {{'selected' if p.pen=='V'}}>Penales: visitante</select><input name=goles value="{{p.goles or ''}}" placeholder="Goleadores: Nombre:2, Nombre:1"><button>Guardar</button><button name=borrar value=1>Borrar</button></form><hr>{% else %}<p>Para agregar partidos usa el cuadro de arriba.{% endfor %}</article>"""  """<form method=post action="/liga/{{l.id}}/borrar">""" + T + """<input name=seguro placeholder="Escribe BORRAR"><button>Borrar liga</button></form>""",
+          l=l[0], pos=pos, propuesta=propuesta, eq=filas("SELECT * FROM equipos WHERE liga=? ORDER BY nombre", lid), jug=filas("SELECT * FROM jugadores WHERE liga=? ORDER BY equipo,nombre", lid), partidos=filas("SELECT * FROM partidos WHERE liga=? ORDER BY jornada,fecha", lid))
+
+    def num(v): return int(v) if v.strip().isdigit() else 0
 
     @app.post("/partido/<int:pid>")
     def partido(pid):
         protegido(); f = request.form
-        gl, gv = (int(f[k]) if f[k].isdigit() else None for k in ("gl", "gv"))
-        guardar("UPDATE partidos SET gl=?,gv=?,goles=? WHERE id=?", gl, gv, f["goles"], pid)
-        return redirect(f"/liga/{filas('SELECT liga FROM partidos WHERE id=?', pid)[0][0]}")
+        lid = filas("SELECT liga FROM partidos WHERE id=?", pid)[0][0]
+        if "borrar" in f: guardar("DELETE FROM partidos WHERE id=?", pid)
+        else:
+            gl, gv = (int(f[k]) if f[k].isdigit() else None for k in ("gl", "gv"))
+            try: guardar("UPDATE partidos SET gl=?,gv=?,goles=?,jornada=?,fecha=?,local=?,visitante=?,pen=? WHERE id=?",
+                         gl, gv, f["goles"], num(f["jornada"]), f["fecha"], f["local"], f["visitante"], f["pen"], pid)
+            except Exception: session["aviso"] = "Ese partido ya existe."
+        return redirect(f"/liga/{lid}")
+
+    @app.post("/liga/<int:lid>/equipo")
+    def equipo_liga(lid):
+        protegido(); f = request.form; n = f["nombre"].strip(); eid = f.get("id")
+        datos = [num(f.get(k, "")) for k in ("g", "e", "p", "gf", "gc", "pts")]
+        try:
+            if "borrar" in f: guardar("DELETE FROM equipos WHERE id=?", eid)
+            elif eid:
+                viejo = filas("SELECT nombre FROM equipos WHERE id=?", eid)[0][0]
+                guardar("UPDATE equipos SET nombre=?,g=?,e=?,p=?,gf=?,gc=?,pts=? WHERE id=?", n, *datos, eid)
+                for t, col in (("partidos", "local"), ("partidos", "visitante"), ("jugadores", "equipo")):
+                    guardar(f"UPDATE {t} SET {col}=? WHERE liga=? AND {col}=?", n, lid, viejo)
+            elif n: guardar("INSERT INTO equipos(liga,nombre,g,e,p,gf,gc,pts) VALUES(?,?,?,?,?,?,?,?)", lid, n, *datos)
+        except Exception: session["aviso"] = "Ya existe un equipo con ese nombre."
+        return redirect(f"/liga/{lid}")
+
+    @app.post("/liga/<int:lid>/jugador")
+    def jugador(lid):
+        protegido(); f = request.form; jid = f.get("id")
+        d = [f["nombre"].strip(), f["equipo"], f["numero"], f["posicion"], num(f["goles"])]
+        if "borrar" in f: guardar("DELETE FROM jugadores WHERE id=?", jid)
+        elif jid: guardar("UPDATE jugadores SET nombre=?,equipo=?,numero=?,posicion=?,goles=? WHERE id=?", *d, jid)
+        else: guardar("INSERT INTO jugadores(liga,nombre,equipo,numero,posicion,goles) VALUES(?,?,?,?,?,?)", lid, *d)
+        return redirect(f"/liga/{lid}")
+
+    @app.route("/control", methods=["GET", "POST"])
+    def control():
+        if request.method == "POST":
+            protegido(); a = request.form["a"]; ahora = datetime.now(P.ZONA)
+            try:
+                if a.startswith("clima"):
+                    P.clima(ahora, ahora.date() + timedelta(days=a == "clima1")); session["aviso"] = "Pronóstico listo en Noticias para que lo publiques."
+                elif a == "piloto": P.piloto("no" if P.piloto() else "si")
+                elif a.startswith("fila:"): guardar("UPDATE notas SET estado='borrador' WHERE id=? AND estado='programada'", a[5:])
+                elif a.startswith("quitar:"):
+                    nid = int(a[7:]); guardar("UPDATE notas SET estado='retirada' WHERE id=?", nid)
+                    web.borrar([f"noticia/{nid}.html", f"img/{nid}.jpg"], E["WEB_REPO"], E["GH_TOKEN"]); session["aviso"] = publicar()
+            except Exception as ex: session["aviso"] = f"No se pudo: {ex}"
+            return redirect("/control")
+        return pagina("""<h1>Control y sitio web</h1><form method=post>""" + T + """<article><h2>Piloto automático: {{'ENCENDIDO' if on else 'apagado'}}</h2><p>La IA pone en la fila las notas que considera de bajo riesgo y publica el clima. Lo dudoso te espera.<p><button name=a value=piloto>{{'Apagar' if on else 'Encender'}}</button></article>
+          <article><h2>Clima</h2><button name=a value=clima0>Pronóstico de hoy</button><button name=a value=clima1>Pronóstico de mañana</button></article>
+          <article><h2>En la fila</h2>{% for n in fila %}<p>{{n.titulo}} <button name=a value="fila:{{n.id}}">Sacar de la fila</button>{% else %}<p>Vacía.{% endfor %}</article>
+          <article><h2>En el sitio web</h2>{% for n in pub %}<p>{{n.titulo}} <button name=a value="quitar:{{n.id}}">Quitar del sitio</button>{% else %}<p>Nada publicado.{% endfor %}</article></form>""",
+          on=P.piloto(), fila=filas("SELECT * FROM notas WHERE estado='programada' ORDER BY id"), pub=filas("SELECT * FROM notas WHERE estado='publicada' ORDER BY id DESC LIMIT 40"))
 
     @app.route("/transmisiones", methods=["GET", "POST"])
     def transmisiones():
@@ -162,7 +223,8 @@ def registrar(P):
             try:
                 web.subir(web.generar(filas("SELECT * FROM notas WHERE estado='publicada' ORDER BY id DESC LIMIT 40"),
                     filas("SELECT * FROM ligas ORDER BY deporte,nombre"), tabla,
-                    lambda i: filas("SELECT * FROM partidos WHERE liga=? ORDER BY jornada,fecha", i), P.IMGS), E["WEB_REPO"], E["GH_TOKEN"])
+                    lambda i: filas("SELECT * FROM partidos WHERE liga=? ORDER BY jornada,fecha", i), P.IMGS,
+                    lambda i: filas("SELECT * FROM jugadores WHERE liga=? ORDER BY equipo,nombre", i)), E["WEB_REPO"], E["GH_TOKEN"])
             except Exception as ex: return f"No se pudo publicar en la web: {ex}"
         return "Sitio enviado. Puede tardar unos minutos en verse."
     P.publicar_sitio = publicar
