@@ -32,12 +32,11 @@ class Ventana(QMainWindow):
                                ("Inicio", lambda: self.vista().setUrl(self.vista().inicio))):
             barra.addAction(nombre, accion)
         self.fijas = 0
-        for nombre, url in (("Noticias", LOCAL), ("Estadísticas", LOCAL + "/estadisticas"),
+        for nombre, url in (("Panel", LOCAL),
                             ("Facebook", "https://www.facebook.com/"), ("Instagram", "https://www.instagram.com/"),
-                            ("Meta Business", "https://business.facebook.com/")):
+                            ("Meta Business", "https://business.facebook.com/"), ("Drive", "https://drive.google.com/")):
             self.pestana(nombre, url); self.fijas += 1
         self.tabs.setCurrentIndex(0)
-        self.tabs.currentChanged.connect(self.al_cambiar)
         self.setStyleSheet("QToolBar{background:#47563A;padding:4px} QToolButton{color:#F3E9D6;padding:6px 12px}"
             "QTabBar::tab{background:#F3E9D6;color:#1F2A1C;padding:10px 22px} QTabBar::tab:selected{background:#A7B08E}")
 
@@ -52,8 +51,6 @@ class Ventana(QMainWindow):
         return v
 
     def vista(self): return self.tabs.currentWidget()
-    def al_cambiar(self, i):
-        if i == 1: self.vista().reload()  # cifras al día
     def cerrar(self, i):
         if i >= self.fijas: w = self.tabs.widget(i); self.tabs.removeTab(i); w.deleteLater()
 

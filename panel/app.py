@@ -11,6 +11,9 @@ AQUI = os.path.dirname(sys.executable if EXE else os.path.abspath(__file__))
 RAIZ = sys._MEIPASS if EXE else os.path.dirname(AQUI)
 sys.path.insert(0, os.path.join(RAIZ, "bot"))
 import actualizar_noticias as fuente
+sys.path.insert(0, AQUI)
+from ui import marco
+import deportes
 from filtro import es_fuerte
 
 from dotenv import load_dotenv
@@ -293,12 +296,7 @@ app.config.update(MAX_CONTENT_LENGTH=15 * 1024 * 1024, SESSION_COOKIE_SECURE=URL
                   PERMANENT_SESSION_LIFETIME=timedelta(hours=12))
 fallos = []
 
-HTML = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Panel de El Portal</title><style>body{margin:0 auto;max-width:560px;padding:16px;background:#F3E9D6;color:#1F2A1C;font:16px system-ui}
-h1{font:700 24px Georgia}article{border-top:2px solid #47563A;padding:16px 0}img{width:100%}
-input,textarea{width:100%;box-sizing:border-box;padding:10px;margin:4px 0;font:inherit}
-button{background:#47563A;color:#F3E9D6;border:0;border-radius:8px;padding:12px 16px;margin:4px 4px 0 0;font:inherit}</style>
-<h1>El Portal de Tlacotalpan</h1><small>Versión 15</small><p>{{aviso}}</p>
+HTML = marco("""<h1>Noticias</h1><small>Versión 16</small>
 {% if not session.ok %}<form method=post action=/entrar><input type=password name=clave placeholder="Tu clave" required><button>Entrar</button></form>
 {% else %}<form method=post action=/buscar><input type=hidden name=t value="{{session.t}}"><button>Buscar noticias ahora</button></form>
 <p>{% for e,t in cifras %}{{e}}: {{t}}. {% endfor %}</p>
@@ -315,7 +313,7 @@ button{background:#47563A;color:#F3E9D6;border:0;border-radius:8px;padding:12px 
 <button name=a value=descartar>Descartar</button></form></article>{% else %}<p>No hay borradores. Revisa las descartadas o toca Buscar noticias.</p>{% endfor %}
 <h2>Noticias descartadas</h2>{% for n in descartadas %}<article><b>{{n.titulo}}</b><p>{{n.texto}}</p>
 <p>{{n.fuente}}. Motivo: {{n.error or 'descartada'}}</p>{% if n.url.startswith("http") %}<a href="{{n.url}}" target=_blank rel=noopener>Ver noticia</a>{% endif %}
-<form method=post action="/recuperar/{{n.id}}"><input type=hidden name=t value="{{session.t}}"><button>Redactar de todos modos</button></form></article>{% else %}<p>Ninguna.</p>{% endfor %}{% endif %}"""
+<form method=post action="/recuperar/{{n.id}}"><input type=hidden name=t value="{{session.t}}"><button>Redactar de todos modos</button></form></article>{% else %}<p>Ninguna.</p>{% endfor %}{% endif %}""")
 
 @app.get("/")
 def inicio():
@@ -328,14 +326,11 @@ def inicio():
         paginas = [[x.strip() for x in l.split("|")] for l in a if "|" in l]
     return render_template_string(HTML, paginas=paginas, notas=notas, descartadas=descartadas, cifras=cifras, aviso=session.pop("aviso", ""))
 
-ESTAD = """<!doctype html><meta charset=utf-8><style>body{background:#F3E9D6;color:#1F2A1C;font:16px system-ui;max-width:900px;margin:auto;padding:24px}
-h1{font:700 26px Georgia}.c{display:inline-block;min-width:150px;background:#47563A;color:#F3E9D6;border-radius:12px;padding:16px;margin:6px}
-.c b{display:block;font-size:34px}td{padding:6px 16px 6px 0;border-bottom:1px solid #A7B08E}</style>
-{% if not session.ok %}<p>Entra primero en la pestaña Noticias y pulsa Recargar.</p>{% else %}<h1>Tu redacción</h1>
+ESTAD = marco("""{% if not session.ok %}<p>Entra primero en la pestaña Noticias y pulsa Recargar.</p>{% else %}<h1>Tu redacción</h1>
 {% for e,t in estados %}<div class=c><b>{{t}}</b>{{e}}</div>{% endfor %}<h1>Redes sociales</h1>
 {% for m in ['Alcance','Reacciones','Comentarios','Seguidores'] %}<div class=c><b>—</b>{{m}}</div>{% endfor %}
 <p>Sin datos: falta conectar Facebook e Instagram por la API de Meta.</p><h1>Últimas publicadas</h1>
-<table>{% for n in ultimas %}<tr><td>{{n.titulo}}<td>{{n.fuente}}{% else %}<tr><td>Todavía ninguna.{% endfor %}</table>{% endif %}"""
+<table>{% for n in ultimas %}<tr><td>{{n.titulo}}<td>{{n.fuente}}{% else %}<tr><td>Todavía ninguna.{% endfor %}</table>{% endif %}""")
 
 @app.get("/estadisticas")
 def estadisticas():
@@ -350,11 +345,14 @@ def estadisticas():
 def entrar():
     fallos[:] = [t for t in fallos if time.time() - t < 900]
     if len(fallos) >= 5: session["aviso"] = "Demasiados intentos. Espera 15 minutos."
-    elif hmac.compare_digest(request.form["clave"].encode(), CLAVE.encode()):
-        session.permanent = True; session.update(ok=True, t=secrets.token_hex(16))
-    else: fallos.append(time.time()); session["aviso"] = "Clave incorrecta."
+    else:
+        clave = request.form["clave"]; admin = hmac.compare_digest(clave.encode(), CLAVE.encode())
+        nombre = "administrador" if admin else usuario(clave)
+        if nombre:
+            session.permanent = True; session.clear(); session.update(ok=True, admin=admin, nombre=nombre, t=secrets.token_hex(16))
+            return redirect("/inicio")
+        fallos.append(time.time()); session["aviso"] = "Clave incorrecta."
     return redirect("/")
-
 def protegido():
     if not session.get("ok") or request.form.get("t") != session.get("t"): abort(403)
 
@@ -497,6 +495,9 @@ def aviso_escolar(token):
 @app.get("/img/<nombre>")
 def imagen(nombre): return send_from_directory(IMGS, nombre)
 
+deportes.registrar(sys.modules[__name__])
+usuario = sys.modules[__name__].usuario
+
 def reloj():
     while True:
         try: buscar()
@@ -505,7 +506,7 @@ def reloj():
 
 if __name__ == "__main__":
     from waitress import serve
-    print("El Portal, versión 15")
+    print("El Portal, versión 16")
     threading.Thread(target=escuchar, daemon=True).start()
     threading.Thread(target=horario, daemon=True).start()
     threading.Thread(target=reloj, daemon=True).start()
