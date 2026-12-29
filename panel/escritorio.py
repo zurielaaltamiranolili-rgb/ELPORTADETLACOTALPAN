@@ -1,5 +1,9 @@
 """El Portal como programa de escritorio, con navegador integrado."""
-import os, sys, threading
+import os, sys, socket, threading
+if sys.stdout is None:  # sin ventana negra: los mensajes van a un archivo
+    sys.stdout = sys.stderr = open(os.path.join(os.path.dirname(sys.executable), "registro.txt"), "a", encoding="utf-8", buffering=1)
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QSystemTrayIcon, QMenu
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QToolBar
 from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
@@ -51,11 +55,28 @@ class Ventana(QMainWindow):
         return v
 
     def vista(self): return self.tabs.currentWidget()
+    def closeEvent(self, ev):
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            ev.ignore(); self.hide()
+            self.bandeja.showMessage("El Portal", "Sigo trabajando en segundo plano.")
+
+    def mostrar(self, *a): self.showNormal(); self.raise_(); self.activateWindow()
+
     def cerrar(self, i):
         if i >= self.fijas: w = self.tabs.widget(i); self.tabs.removeTab(i); w.deleteLater()
 
 if __name__ == "__main__":
-    for tarea in (portal.escuchar, portal.horario, portal.reloj,
-                  lambda: serve(portal.app, host="127.0.0.1", port=8000)):
+    qt = QApplication(sys.argv)
+    icono = QIcon(os.path.join(portal.RAIZ if portal.EXE else portal.AQUI, "icono.ico")); qt.setWindowIcon(icono)
+    with socket.socket() as prueba:
+        if prueba.connect_ex(("127.0.0.1", 8000)) == 0:  # evita dos copias publicando
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.information(None, "El Portal", "El Portal ya está abierto. Búscalo junto al reloj."); sys.exit()
+    for tarea in (portal.escuchar, portal.horario, portal.reloj, lambda: serve(portal.app, host="127.0.0.1", port=8000)):
         threading.Thread(target=tarea, daemon=True).start()
-    qt = QApplication(sys.argv); v = Ventana(); v.show(); sys.exit(qt.exec())
+    qt.setQuitOnLastWindowClosed(False)
+    v = Ventana(); v.bandeja = QSystemTrayIcon(icono, v); menu = QMenu()
+    menu.addAction("Abrir El Portal", v.mostrar); menu.addAction("Salir por completo", qt.quit)
+    v.bandeja.setContextMenu(menu); v.bandeja.setToolTip("El Portal")
+    v.bandeja.activated.connect(lambda r: r != QSystemTrayIcon.ActivationReason.Context and v.mostrar())
+    v.bandeja.show(); v.show(); sys.exit(qt.exec())

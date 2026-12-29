@@ -1,9 +1,12 @@
 """Ligas, transmisiones, agenda, claves del equipo y publicación del sitio deportivo."""
 import base64, hashlib, hmac, json, os, re, secrets
 from datetime import datetime
-import requests
+import threading
+import web
 from flask import request, session, redirect, render_template_string, send_from_directory, abort
 from ui import marco
+
+candado = threading.Lock()
 
 def registrar(P):
     app, E, protegido = P.app, P.E, P.protegido
@@ -103,7 +106,7 @@ def registrar(P):
         return pagina("""<h1>{{l.nombre}}</h1><article><h2>Calendario y marcadores</h2><form method=post enctype=multipart/form-data>""" + T + """<input type=file name=foto accept="image/*"><button name=a value=leer>Leer foto con IA</button>
           <p>jornada;fecha;local;visitante;goles;goles;penales (L o V)<textarea name=lineas rows=6>{{propuesta}}</textarea><button name=a value=guardar>Sí, guardar</button><button name=a value=nota>Generar nota</button></form></article>
           <article><h2>Posiciones</h2>""" + TABLA + """</article><article><h2>Partidos</h2>{% for p in partidos %}<form method=post action="/partido/{{p.id}}">""" + T + """J{{p.jornada}} · {{p.fecha}} · {{p.local}} <input class=n name=gl value="{{'' if p.gl is none else p.gl}}"> - <input class=n name=gv value="{{'' if p.gv is none else p.gv}}"> {{p.visitante}}
-          <input name=goles value="{{p.goles or ''}}" placeholder="Goleadores (opcional): Nombre:2, Nombre:1"><button>Guardar marcador</button></form><hr>{% else %}<p>Sube el calendario para empezar.{% endfor %}</article>""",
+          <input name=goles value="{{p.goles or ''}}" placeholder="Goleadores (opcional): Nombre:2, Nombre:1"><button>Guardar marcador</button></form><hr>{% else %}<p>Sube el calendario para empezar.{% endfor %}</article><form method=post action="/liga/{{l.id}}/borrar">""" + T + """<input name=seguro placeholder="Escribe BORRAR"><button>Borrar liga</button></form>""",
           l=l[0], pos=pos, propuesta=propuesta, partidos=filas("SELECT * FROM partidos WHERE liga=? ORDER BY jornada,fecha", lid))
 
     @app.post("/partido/<int:pid>")
@@ -152,30 +155,26 @@ def registrar(P):
             if hmac.compare_digest(hashlib.scrypt(clave.encode(), salt=u["sal"], n=2**14, r=8, p=1), u["hash"]): return u["nombre"]
     P.usuario = usuario
 
-    WEB = """<!doctype html><html lang=es><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>{{titulo}} · El Portal Deportes</title>
-<style>body{margin:0;background:#F3E9D6;color:#1F2A1C;font:16px system-ui}header{background:#1F2A1C;color:#F3E9D6;padding:20px}header a{color:#A7B08E}main{max-width:900px;margin:auto;padding:16px}table{width:100%;border-collapse:collapse;background:#fff}td,th{padding:6px;border-bottom:1px solid #EAE3D2}iframe{width:100%;aspect-ratio:16/9;border:0}a{color:#47563A}</style>
-<header><a href=index.html>EL PORTAL DEPORTES</a><h1>{{titulo}}</h1></header><main>"""
-
     def publicar():
-        """Genera el sitio y lo sube a GitHub."""
+        """Genera el sitio con lo publicado y lo sube a GitHub."""
         if not (E.get("GH_TOKEN") and E.get("WEB_REPO")): return "Guardado. Para publicar, agrega GH_TOKEN y WEB_REPO en .env."
-        ligas = filas("SELECT * FROM ligas ORDER BY deporte,nombre")
-        sitio = {"index.html": render_template_string(WEB + """{% for l in ligas %}<p>{{l.deporte}} · <a href="{{l.slug}}.html">{{l.nombre}}</a>{% endfor %}""", titulo="Ligas", ligas=ligas)}
-        for l in ligas:
-            pos, gol = tabla(l["id"])
-            sitio[l["slug"] + ".html"] = render_template_string(WEB + """{% if v %}<iframe src="https://www.youtube.com/embed/{{v}}" allowfullscreen></iframe>{% endif %}<h2>Posiciones</h2>""" + TABLA +
-              """<h2>Partidos</h2>{% for p in ps %}<p>J{{p.jornada}} · {{p.fecha}} · {{p.local}} <b>{{'vs' if p.gl is none else p.gl|string + ' - ' + p.gv|string}}</b> {{p.visitante}}{% endfor %}{% if gol %}<h2>Goleo</h2>{% for n,x in gol %}<p>{{n}}: {{x}}{% endfor %}{% endif %}""",
-              titulo=l["nombre"], v=l["video"], pos=pos, gol=gol, ps=filas("SELECT * FROM partidos WHERE liga=? ORDER BY jornada", l["id"]))
-        try:
-            for nombre, html in sitio.items():
-                url = f"https://api.github.com/repos/{E['WEB_REPO']}/contents/deportes/{nombre}"
-                h = {"Authorization": f"Bearer {E['GH_TOKEN']}"}
-                viejo = requests.get(url, headers=h, timeout=30)
-                cuerpo = {"message": "Actualizar deportes", "content": base64.b64encode(html.encode()).decode()}
-                if viejo.ok: cuerpo["sha"] = viejo.json()["sha"]
-                requests.put(url, headers=h, json=cuerpo, timeout=30).raise_for_status()
-        except Exception as e: return f"No se pudo publicar: {e}"
+        with candado:
+            try:
+                web.subir(web.generar(filas("SELECT * FROM notas WHERE estado='publicada' ORDER BY id DESC LIMIT 40"),
+                    filas("SELECT * FROM ligas ORDER BY deporte,nombre"), tabla,
+                    lambda i: filas("SELECT * FROM partidos WHERE liga=? ORDER BY jornada,fecha", i), P.IMGS), E["WEB_REPO"], E["GH_TOKEN"])
+            except Exception as ex: return f"No se pudo publicar en la web: {ex}"
         return "Sitio enviado. Puede tardar unos minutos en verse."
+    P.publicar_sitio = publicar
+
+    @app.post("/liga/<int:lid>/borrar")
+    def borrar_liga(lid):
+        protegido()
+        if request.form.get("seguro") == "BORRAR":
+            guardar("DELETE FROM partidos WHERE liga=?", lid); guardar("DELETE FROM ligas WHERE id=?", lid)
+            session["aviso"] = "Liga borrada. Su página anterior queda en GitHub, sin enlace desde el sitio."
+            return redirect("/deportes")
+        session["aviso"] = "Escribe BORRAR para confirmar."; return redirect(f"/liga/{lid}")
 
     @app.post("/publicar-web")
     def publicar_web():
