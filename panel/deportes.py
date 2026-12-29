@@ -249,6 +249,16 @@ def registrar(P):
     def en_contexto():
         with app.app_context(): print(publicar())
 
+    movil = web.app_movil()
+    @app.get("/manifest.webmanifest")
+    def manifiesto():
+        m = json.loads(movil["manifest.webmanifest"]); m.update(name="El Portal Equipo", short_name="Equipo Portal", start_url="/", scope="/")
+        return app.response_class(json.dumps(m), mimetype="application/manifest+json")
+    @app.get("/app/<nombre>")
+    def icono_app(nombre):
+        dato = movil.get("app/" + nombre) or abort(404)
+        return app.response_class(dato, mimetype="image/png")
+
     @app.route("/anuncios", methods=["GET", "POST"])
     def anuncios():
         if request.method == "POST":

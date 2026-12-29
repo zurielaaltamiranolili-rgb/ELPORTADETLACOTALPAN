@@ -11,10 +11,10 @@ input,textarea,select{width:100%;padding:10px;margin:4px 0;border:1px solid #D8D
 input.n{width:64px}button{background:#47563A;color:#F3E9D6;border:0;border-radius:10px;padding:10px 16px;margin:4px 4px 0 0;font:inherit;cursor:pointer}
 table{width:100%;border-collapse:collapse}td,th{padding:8px;text-align:left;border-bottom:1px solid #EAE3D2}
 article img{max-width:340px;width:100%;border-radius:12px}.av{background:#E6EAD9;border-radius:10px;padding:10px}
-@media(max-width:700px){nav{position:static;width:auto}nav img{width:120px}nav a{display:inline-block}main{margin:0;padding:14px}}"""
+@media(max-width:700px){nav{position:static;width:auto}nav img{width:120px}nav a{display:inline-block;padding:10px}table{display:block;overflow-x:auto}input.n{width:56px}main{margin:0;padding:14px}}"""
 
 def marco(cuerpo):
     enlaces = "".join(f'<a href="{u}" class="{{{{\'on\' if request.path==\'{u}\' else \'\'}}}}">{t}</a>' for u, t in MENU)
-    return ('<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>El Portal Dashboard</title>'
+    return ('<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>El Portal Dashboard</title><link rel=manifest href=/manifest.webmanifest><link rel=apple-touch-icon href=/app/icono-180.png><meta name=theme-color content="#1F2A1C">'
             f'<style>{CSS}</style>{{% if session.ok %}}<nav><img src=/logo alt="El Portal"><small>DASHBOARD</small>{enlaces}</nav>{{% endif %}}<main>'
             '{% if aviso %}<p class=av>{{aviso}}</p>{% endif %}' + cuerpo + '</main>')

@@ -382,10 +382,10 @@ def publicar(n):
 app = Flask(__name__)
 app.secret_key = E.get("SECRETO") or secrets.token_hex(32)
 app.config.update(MAX_CONTENT_LENGTH=90 * 1024 * 1024, SESSION_COOKIE_SECURE=URL.startswith("https"), SESSION_COOKIE_SAMESITE="Lax",
-                  PERMANENT_SESSION_LIFETIME=timedelta(hours=12))
+                  PERMANENT_SESSION_LIFETIME=timedelta(days=30))
 fallos = []
 
-HTML = marco("""<h1>Noticias</h1><small>Versión 22</small>
+HTML = marco("""<h1>Noticias</h1><small>Versión 23</small>
 {% if not session.ok %}<form method=post action=/entrar><input type=password name=clave placeholder="Tu clave" required><button>Entrar</button></form>
 {% else %}<form method=post action=/buscar><input type=hidden name=t value="{{session.t}}">Noticias del día <input type=date name=dia value="{{hoy}}" max="{{hoy}}" min="{{desde}}"><button>Buscar noticias de ese día</button></form>
 <p>{% for e,t in cifras %}{{e}}: {{t}}. {% endfor %}</p>
@@ -446,6 +446,13 @@ def entrar():
             return redirect("/inicio")
         fallos.append(time.time()); session["aviso"] = "Clave incorrecta."
     return redirect("/")
+@app.before_request
+def vigente():
+    n = session.get("nombre")
+    if session.get("ok") and not session.get("admin"):
+        with db() as c:
+            if not c.execute("SELECT 1 FROM usuarios WHERE nombre=?", (n,)).fetchone(): session.clear()
+
 def protegido():
     if not session.get("ok") or request.form.get("t") != session.get("t"): abort(403)
 
@@ -625,7 +632,7 @@ def reloj():
 
 if __name__ == "__main__":
     from waitress import serve
-    print("El Portal, versión 22")
+    print("El Portal, versión 23")
     threading.Thread(target=escuchar, daemon=True).start()
     threading.Thread(target=horario, daemon=True).start()
     threading.Thread(target=reloj, daemon=True).start()
